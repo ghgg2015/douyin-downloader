@@ -46,7 +46,7 @@ _STAGING_FLAGS = (
 )
 WORKER_THREAD_NAME = "douyin-dl-transcribe"
 WHISPER_PACKAGE = "openai-whisper"
-FFMPEG_PACKAGE = "imageio-ffmpeg==0.6.0"
+FFMPEG_PACKAGE = "imageio-ffmpeg==0.8.1"
 STEP_LOAD_MODEL = "load_model"
 STEP_TRANSCRIBE = "transcribe"
 REASON_NO_RESULT = "no speech detected, or the audio could not be extracted"

@@ -292,10 +292,11 @@ def transcribe_file(
         try:
             candidate = video_path.parent
             candidate.mkdir(parents=True, exist_ok=True)
-            # 测试是否真的能写文件
-            test_file = candidate / ".whisper_test"
-            test_file.write_text("ok", encoding="utf-8")
-            test_file.unlink()
+            # 用唯一临时文件测试目录可写性，避免多进程使用固定文件名发生竞争
+            with tempfile.NamedTemporaryFile(
+                dir=str(candidate), prefix=".whisper_test_", delete=True
+            ) as probe:
+                probe.write(b"ok")
             out_dir = candidate
         except Exception:
             out_dir = None
@@ -310,32 +311,32 @@ def transcribe_file(
 
     tmpdir = tempfile.mkdtemp(prefix="whisper_")
     try:
-        # 先把视频复制到临时目录，避免原路径含特殊字符导致 ffmpeg/写入失败
-        tmp_video = os.path.join(tmpdir, "input.mp4")
-        try:
-            shutil.copy2(str(video_path), tmp_video)
-        except Exception as e:
-            # 长路径/特殊字符 fallback: 用 Windows 短路径
-            try:
-                import ctypes
-
-                buf = ctypes.create_unicode_buffer(512)
-                ctypes.windll.kernel32.GetShortPathNameW(str(video_path), buf, 512)
-                short_path = buf.value
-                if short_path:
-                    shutil.copy2(short_path, tmp_video)
-                else:
-                    raise
-            except Exception:
-                console.print(f"  [{THEME['error']}]无法访问视频文件: {e}[/]")
-                display.advance_file("失败", "路径不可达")
-                return False
-
-        # Step 1: 提取音频
+        # Step 1: 提取音频；优先直接从原路径读取，避免把大视频整份拷贝到临时目录。
+        # 若原路径因长路径或特殊字符导致 ffmpeg 失败，再回退到临时目录拷贝。
         audio_path = os.path.join(tmpdir, "audio.wav")
-        if not extract_audio(tmp_video, audio_path, ffmpeg_path):
-            display.advance_file("失败", "音频提取失败")
-            return False
+        if not extract_audio(video_path, audio_path, ffmpeg_path):
+            tmp_video = os.path.join(tmpdir, "input.mp4")
+            try:
+                shutil.copy2(str(video_path), tmp_video)
+            except Exception as e:
+                # 长路径/特殊字符 fallback: 用 Windows 短路径
+                try:
+                    import ctypes
+
+                    buf = ctypes.create_unicode_buffer(512)
+                    ctypes.windll.kernel32.GetShortPathNameW(str(video_path), buf, 512)
+                    short_path = buf.value
+                    if short_path:
+                        shutil.copy2(short_path, tmp_video)
+                    else:
+                        raise
+                except Exception:
+                    console.print(f"  [{THEME['error']}]无法访问视频文件: {e}[/]")
+                    display.advance_file("失败", "路径不可达")
+                    return False
+            if not extract_audio(tmp_video, audio_path, ffmpeg_path):
+                display.advance_file("失败", "音频提取失败")
+                return False
         audio_mb = os.path.getsize(audio_path) / 1024 / 1024
         display.advance_file("识别中", f"音频 {audio_mb:.1f}MB")
 

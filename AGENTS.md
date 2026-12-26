@@ -36,7 +36,7 @@ A Python-based Douyin (TikTok China) batch downloader that fetches videos, galle
 ## For AI Agents
 
 ### Working In This Directory
-- Python 3.8+ compatibility required — avoid walrus operator, `match` statements, and `type` aliases
+- Python 3.10+ required (matches `pyproject.toml` `requires-python = ">=3.10"`)
 - All I/O is async (`aiohttp`, `aiofiles`, `aiosqlite`) — never use blocking I/O in core paths
 - Entry point is `cli.main:main()` which calls `asyncio.run(main_async(args))`
 - Config is YAML-based with env var overrides (`DOUYIN_*` prefix)
@@ -74,7 +74,7 @@ A Python-based Douyin (TikTok China) batch downloader that fetches videos, galle
 ### Testing Requirements
 - Run: `python -m pytest tests/`
 - Async tests use `pytest-asyncio` with `asyncio_mode = "auto"`
-- Linting: `ruff check .` (target Python 3.8, line-length 100)
+- Linting: `ruff check .` (target Python 3.10, line-length 100)
 
 ### Common Patterns
 - Factory pattern for downloaders (`DownloaderFactory.create()`)

@@ -33,7 +33,7 @@ from agent_mode.media_live_recovery import (
 LIVE_URL_TYPE = "live"
 RETRY_AFTER_S = 60
 DURATION_PRECISION = 1
-FFMPEG_PACKAGE = "imageio-ffmpeg==0.6.0"
+FFMPEG_PACKAGE = "imageio-ffmpeg==0.8.1"
 STOPPED_MAX_DURATION = "max_duration"
 STOPPED_ENDED = "ended"
 STOPPED_STREAM_LOST = "stream_lost"

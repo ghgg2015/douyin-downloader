@@ -93,7 +93,7 @@ def _ffmpeg_dep() -> Dict[str, Any]:
     path = resolve_ffmpeg_path()
     info: Dict[str, Any] = {"available": bool(path), "path": path or None}
     if not path:
-        info["install"] = install_action("imageio-ffmpeg==0.6.0")
+        info["install"] = install_action("imageio-ffmpeg==0.8.1")
     return info
 
 

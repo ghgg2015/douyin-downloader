@@ -40,6 +40,7 @@ class DownloadJob:
         self.success = 0
         self.failed = 0
         self.skipped = 0
+        self.incomplete_reason: Optional[str] = None
         self.error: Optional[str] = None
         self._task: Optional[asyncio.Task] = None
 
@@ -55,6 +56,7 @@ class DownloadJob:
             "success": self.success,
             "failed": self.failed,
             "skipped": self.skipped,
+            "incomplete_reason": self.incomplete_reason,
             "error": self.error,
         }
 
@@ -77,7 +79,7 @@ class JobManager:
 
     def __init__(
         self,
-        executor: Callable[[str], Awaitable[Dict[str, int]]],
+        executor: Callable[[str], Awaitable[Dict[str, Any]]],
         *,
         max_concurrency: int = 2,
         max_jobs: int = DEFAULT_MAX_JOBS,
@@ -139,8 +141,15 @@ class JobManager:
                 job.success = int(counts.get("success", 0))
                 job.failed = int(counts.get("failed", 0))
                 job.skipped = int(counts.get("skipped", 0))
-                # 只要跑完就是 success；具体成功/失败个数通过字段区分
-                job.status = JobStatus.SUCCESS if job.failed == 0 else JobStatus.FAILED
+                incomplete_reason = counts.get("incomplete_reason")
+                job.incomplete_reason = str(incomplete_reason) if incomplete_reason else None
+                # 全部条目成功且列表完整才记为 success；有失败条目或列表被截断则记为 failed
+                if job.failed > 0 or job.incomplete_reason:
+                    job.status = JobStatus.FAILED
+                    if job.incomplete_reason and not job.error:
+                        job.error = job.incomplete_reason
+                else:
+                    job.status = JobStatus.SUCCESS
             except Exception as exc:
                 job.status = JobStatus.FAILED
                 job.error = f"{type(exc).__name__}: {exc}"

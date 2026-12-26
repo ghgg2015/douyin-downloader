@@ -53,7 +53,37 @@ def _batch_exit_code(all_results, failed_urls: int, login_failed: bool):
     return None
 
 
-async def _run_with_relogin(make_coro, cookie_manager, *, serve=False, allow_relogin=True):
+def _persist_relogin_cookies(config: Any, cookies: dict) -> None:
+    """若 config.yml 里内联配置了 cookies，重登录后同步回写，避免下次启动又读到旧值。"""
+    if config is None or not getattr(config, "config_path", None):
+        return
+    config_path = Path(config.config_path)
+    if not config_path.exists():
+        return
+    raw_cookies = config.get("cookies")
+    raw_cookie = config.get("cookie")
+    has_inline_cookies = isinstance(raw_cookies, dict) or (
+        isinstance(raw_cookies, str) and raw_cookies.strip().lower() != "auto"
+    )
+    has_inline_cookie = isinstance(raw_cookie, dict) or (
+        isinstance(raw_cookie, str) and raw_cookie.strip().lower() != "auto"
+    )
+    if not (has_inline_cookies or has_inline_cookie):
+        return
+    try:
+        from tools.cookie_fetcher import update_config
+
+        update_config(config_path, dict(cookies))
+        config.update(cookies=dict(cookies))
+        if has_inline_cookie:
+            config.config.pop("cookie", None)
+    except Exception as exc:
+        logger.warning("Failed to persist refreshed cookies to %s: %s", config_path, exc)
+
+
+async def _run_with_relogin(
+    make_coro, cookie_manager, *, serve=False, allow_relogin=True, config=None
+):
     """Run make_coro(); on LoginRequiredError, relogin once and retry.
 
     make_coro is a zero-arg callable returning a fresh coroutine each call,
@@ -86,6 +116,7 @@ async def _run_with_relogin(make_coro, cookie_manager, *, serve=False, allow_rel
                 display.print_error("重新登录未完成。")
                 raise
             cookie_manager.set_cookies(new_cookies)
+            _persist_relogin_cookies(config, new_cookies)
             # 整条 URL 会重跑，上一轮已结算条目的原因不能再计一遍。
             display.rollback_url_item_reasons()
             display.print_success("已更新登录态，正在重试…")
@@ -281,6 +312,7 @@ async def main_async(args):
             lambda: _run_discovery_subcommand(args, config, discovery_cm),
             discovery_cm,
             serve=False,
+            config=config,
         )
         return
     if args.serve:
@@ -349,6 +381,7 @@ async def main_async(args):
                     serve=False,
                     # 登录失败过一次就不再重新登录，免得每个 URL 都弹一次浏览器
                     allow_relogin=not login_failed,
+                    config=config,
                 )
             except LoginRequiredError:
                 # 登录恢复不了：这个 URL 记失败，其余 URL 照常处理，最后以退出码 3 收尾

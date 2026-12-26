@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Sequence
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import aiohttp
@@ -108,6 +109,36 @@ def _masked_config_for_log(provider_type: str, config: Dict[str, Any]) -> Dict[s
     return masked
 
 
+_URL_RE = re.compile(r"https?://\S+")
+_TELEGRAM_MD_SPECIAL_RE = re.compile(r"([_*`\[])")
+
+
+def _escape_telegram_markdown(text: str) -> str:
+    """转义 Telegram legacy Markdown 特殊字符，避免正文含下划线等符号触发 400。"""
+    return _TELEGRAM_MD_SPECIAL_RE.sub(r"\\\1", text)
+
+
+def _redact_exception(exc: BaseException, secrets: Sequence[str] = ()) -> str:
+    """将异常文本里的 URL 查询参数与已知凭据脱敏，防止日志泄露密钥。"""
+    text = str(exc)
+    text = _URL_RE.sub(lambda m: _mask_url_query(m.group(0)), text)
+    for secret in secrets:
+        if secret and secret in text:
+            text = text.replace(secret, _mask_credential(secret))
+    return text
+
+
+def _bark_device_key(base_url: str) -> str:
+    """从 Bark URL（如 https://api.day.app/<device_key>）提取最后一段设备密钥用于日志脱敏。"""
+    try:
+        path = urlsplit(base_url).path.strip("/")
+    except ValueError:
+        return ""
+    if not path:
+        return ""
+    return path.rsplit("/", 1)[-1]
+
+
 class _BaseProvider:
     def __init__(self, settings: Dict[str, Any]):
         self.settings = settings or {}
@@ -140,7 +171,11 @@ class BarkProvider(_BaseProvider):
                     logger.warning("Bark notification HTTP %s", resp.status)
                 return ok
         except Exception as exc:
-            logger.warning("Bark notification failed: %s", exc)
+            device_key = _bark_device_key(base_url)
+            logger.warning(
+                "Bark notification failed: %s",
+                _redact_exception(exc, (device_key,) if device_key else ()),
+            )
             return False
 
 
@@ -154,7 +189,9 @@ class TelegramProvider(_BaseProvider):
             logger.warning("Telegram notification skipped: missing bot_token/chat_id")
             return False
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-        text = f"*{title}*\n{body}" if title else body
+        safe_title = _escape_telegram_markdown(title)
+        safe_body = _escape_telegram_markdown(body)
+        text = f"*{safe_title}*\n{safe_body}" if safe_title else safe_body
         payload = {
             "chat_id": chat_id,
             "text": text,
@@ -167,7 +204,10 @@ class TelegramProvider(_BaseProvider):
                     logger.warning("Telegram notification HTTP %s", resp.status)
                 return ok
         except Exception as exc:
-            logger.warning("Telegram notification failed: %s", exc)
+            logger.warning(
+                "Telegram notification failed: %s",
+                _redact_exception(exc, (bot_token,)),
+            )
             return False
 
 
@@ -192,7 +232,13 @@ class WebhookProvider(_BaseProvider):
                     logger.warning("Webhook notification HTTP %s", resp.status)
                 return ok
         except Exception as exc:
-            logger.warning("Webhook notification failed: %s", exc)
+            auth_secrets = [
+                v for k, v in extra_headers.items() if k.lower() in {"authorization", "x-api-key"}
+            ]
+            logger.warning(
+                "Webhook notification failed: %s",
+                _redact_exception(exc, auth_secrets),
+            )
             return False
 
 
@@ -244,13 +290,16 @@ class Notifier:
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
         summary: Dict[str, bool] = {}
+        seen_counts: Dict[str, int] = {}
         for provider, result in zip(self.providers, results):
-            name = type(provider).__name__
+            base_name = type(provider).__name__
+            seen_counts[base_name] = seen_counts.get(base_name, 0) + 1
+            key = base_name if seen_counts[base_name] == 1 else f"{base_name}#{seen_counts[base_name]}"
             if isinstance(result, Exception):
-                logger.warning("Provider %s crashed: %s", name, result)
-                summary[name] = False
+                logger.warning("Provider %s crashed: %s", key, _redact_exception(result))
+                summary[key] = False
             else:
-                summary[name] = bool(result)
+                summary[key] = bool(result)
         return summary
 
 

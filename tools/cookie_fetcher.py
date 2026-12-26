@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -141,6 +142,7 @@ async def capture_cookies(args: argparse.Namespace) -> int:
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(picked, ensure_ascii=False, indent=2), encoding="utf-8")
+    _restrict_file_permissions(args.output)
     print(f"[INFO] Saved {len(picked)} cookie(s) to {args.output.resolve()}")
 
     missing = REQUIRED_KEYS - picked.keys()
@@ -366,18 +368,30 @@ def filter_cookies(cookies: Dict[str, str]) -> Dict[str, str]:
     return picked
 
 
+def _restrict_file_permissions(path: Path) -> None:
+    """在 POSIX 系统上将含敏感 Cookie 的文件权限收紧为 0600。"""
+    if sys.platform == "win32":
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        print(f"[WARN] Could not restrict permissions on {path}: {exc}", file=sys.stderr)
+
+
 def update_config(config_path: Path, cookies: Dict[str, str]) -> None:
     existing: Dict[str, object] = {}
     if config_path.exists():
         existing = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
 
     existing["cookies"] = cookies
+    existing.pop("cookie", None)
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
         yaml.safe_dump(existing, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
+    _restrict_file_permissions(config_path)
     print(f"[INFO] Updated config file: {config_path.resolve()}")
 
 
