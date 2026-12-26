@@ -233,6 +233,12 @@ async def download_url(
             display.print_error(f"Download failed for {url}: {exc}")
             _explain_rejected_signature(api_client, None, hints)
             return None
+        finally:
+            if getattr(api_client, "browser_cookies_updated", False):
+                refreshed = dict(getattr(api_client, "cookies", {}) or {})
+                if refreshed:
+                    cookie_manager.set_cookies(refreshed)
+                    _persist_relogin_cookies(config, refreshed)
         _explain_rejected_signature(api_client, result, hints)
 
         if progress_reporter:

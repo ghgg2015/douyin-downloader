@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import sys
 import time
 from importlib.util import find_spec
@@ -649,20 +650,38 @@ class UserDownloader(BaseDownloader):
             int(browser_cfg.get("wait_timeout_seconds", 600) or 600),
         )
         try:
-            browser_aweme_ids = await self.api_client.collect_user_post_ids_via_browser(
-                sec_uid,
-                expected_count=expected_count,
-                headless=bool(browser_cfg.get("headless", False)),
-                max_scrolls=int(browser_cfg.get("max_scrolls", 240) or 240),
-                idle_rounds=int(browser_cfg.get("idle_rounds", 8) or 8),
-                wait_timeout_seconds=int(browser_cfg.get("wait_timeout_seconds", 600) or 600),
-            )
+            collect_fn = self.api_client.collect_user_post_ids_via_browser
+            collect_kwargs: Dict[str, Any] = {
+                "expected_count": expected_count,
+                "headless": bool(browser_cfg.get("headless", False)),
+                "max_scrolls": int(browser_cfg.get("max_scrolls", 240) or 240),
+                "idle_rounds": int(browser_cfg.get("idle_rounds", 8) or 8),
+                "wait_timeout_seconds": int(browser_cfg.get("wait_timeout_seconds", 600) or 600),
+            }
+            user_data_dir = str(browser_cfg.get("user_data_dir") or "").strip()
+            if user_data_dir:
+                try:
+                    sig = inspect.signature(collect_fn)
+                    if "user_data_dir" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in sig.parameters.values()
+                    ):
+                        collect_kwargs["user_data_dir"] = user_data_dir
+                except (TypeError, ValueError):
+                    pass
+            browser_aweme_ids = await collect_fn(sec_uid, **collect_kwargs)
         except Exception:
             logger.exception(
                 "Browser fallback failed: duration_ms=%s",
                 int((time.monotonic() - fallback_started) * 1000),
             )
             return
+
+        if getattr(self.api_client, "browser_cookies_updated", False) and self.cookie_manager:
+            try:
+                self.cookie_manager.set_cookies(dict(self.api_client.cookies))
+            except Exception as exc:
+                logger.debug("Persist browser cookies to cookie_manager skipped: %s", exc)
 
         browser_aweme_items: Dict[str, Dict[str, Any]] = {}
         browser_post_stats: Dict[str, int] = {}

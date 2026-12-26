@@ -101,6 +101,7 @@ browser_fallback:
   max_scrolls: 240
   idle_rounds: 8
   wait_timeout_seconds: 600
+  user_data_dir: .browser_profile
 
 # 评论采集（可选）：启用后每个作品会额外生成 *_comments.json
 # 评论请求同样受 rate_limit 限速。请求失败（如被限流）时不写空文件，只取到一部分的

@@ -95,6 +95,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_scrolls": 240,
         "idle_rounds": 8,
         "wait_timeout_seconds": 600,
+        # 持久化浏览器配置目录：复用登录态与验证状态，避免每个主页重复扫码登录
+        "user_data_dir": ".browser_profile",
     },
     # 下载完成通知（可选）。providers 支持 bark / telegram / webhook。
     "notifications": {

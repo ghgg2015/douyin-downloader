@@ -15,7 +15,16 @@ from utils.cookie_utils import parse_cookie_header, sanitize_cookies
 DEFAULT_URL = "https://www.douyin.com/"
 DEFAULT_OUTPUT = Path("config/cookies.json")
 REQUIRED_KEYS = {"msToken", "ttwid", "odin_tt", "passport_csrf_token"}
-SUGGESTED_KEYS = REQUIRED_KEYS | {"sid_guard", "sessionid", "sid_tt"}
+SUGGESTED_KEYS = REQUIRED_KEYS | {
+    "sid_guard",
+    "sessionid",
+    "sessionid_ss",
+    "sid_tt",
+    "uid_tt",
+    "uid_tt_ss",
+    "passport_auth_status",
+    "passport_auth_status_ss",
+}
 DEFAULT_AUXILIARY_KEYS = {
     "_waftokenid",
     "s_v_web_id",

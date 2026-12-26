@@ -412,6 +412,7 @@ class DouyinAPIClient:
         self.profile_cooldown = profile_cooldown
         self._session: Optional[aiohttp.ClientSession] = None
         self._browser_post_aweme_items: Dict[str, Dict[str, Any]] = {}
+        self.browser_cookies_updated: bool = False
         # 网页端回 story_25_filter、App 接口也没取到的作品 ID,供条目失败原因区分。
         self._story_detail_failures: set[str] = set()
         # 详情请求带了 websign 仍被拒的作品 ID,同样只用于给出准确的失败原因。
@@ -2061,6 +2062,7 @@ class DouyinAPIClient:
         max_scrolls: int = 240,
         idle_rounds: int = 8,
         wait_timeout_seconds: int = 600,
+        user_data_dir: Optional[str] = None,
     ) -> List[str]:
         browser_started = time.monotonic()
         try:
@@ -2097,6 +2099,18 @@ class DouyinAPIClient:
             wait_timeout_seconds,
         )
 
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--disable-dev-shm-usage",
+            "--no-sandbox",
+        ]
+        proxy_option: Optional[Dict[str, str]] = None
+        proxy = str(self.proxy or "").strip()
+        if proxy:
+            if proxy.startswith("socks5h://"):
+                proxy = "socks5://" + proxy[len("socks5h://") :]
+            proxy_option = {"server": proxy}
+
         async with async_playwright() as playwright:
             executable_path = str(getattr(playwright.chromium, "executable_path", "") or "")
             logger.info(
@@ -2104,29 +2118,65 @@ class DouyinAPIClient:
                 executable_path or "-",
                 bool(executable_path and os.path.exists(executable_path)),
             )
-            browser = await playwright.chromium.launch(
-                headless=headless,
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--disable-dev-shm-usage",
-                    "--no-sandbox",
-                ],
-            )
-            context = await browser.new_context(
-                user_agent=self.headers.get("User-Agent", ""),
-                locale="zh-CN",
-                viewport={"width": 1600, "height": 900},
-            )
-            cookies = self._browser_cookie_payload()
+            browser = None
+            context = None
+            profile_dir_str = str(user_data_dir or "").strip()
+            if profile_dir_str and hasattr(playwright.chromium, "launch_persistent_context"):
+                try:
+                    profile_path = Path(profile_dir_str).expanduser()
+                    profile_path.mkdir(parents=True, exist_ok=True)
+                    if sys.platform != "win32":
+                        try:
+                            os.chmod(profile_path, 0o700)
+                        except OSError:
+                            pass
+                    persistent_kwargs: Dict[str, Any] = {
+                        "headless": headless,
+                        "args": launch_args,
+                        "user_agent": self.headers.get("User-Agent", ""),
+                        "locale": "zh-CN",
+                        "viewport": {"width": 1600, "height": 900},
+                    }
+                    if proxy_option:
+                        persistent_kwargs["proxy"] = proxy_option
+                    context = await playwright.chromium.launch_persistent_context(
+                        str(profile_path),
+                        **persistent_kwargs,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Persistent browser profile unavailable (%s), falling back to ephemeral "
+                        "context: %s",
+                        profile_dir_str,
+                        exc,
+                    )
+                    context = None
+
+            if context is None:
+                launch_kwargs: Dict[str, Any] = {
+                    "headless": headless,
+                    "args": launch_args,
+                }
+                if proxy_option:
+                    launch_kwargs["proxy"] = proxy_option
+                browser = await playwright.chromium.launch(**launch_kwargs)
+                context = await browser.new_context(
+                    user_agent=self.headers.get("User-Agent", ""),
+                    locale="zh-CN",
+                    viewport={"width": 1600, "height": 900},
+                )
+            cookies = self._browser_cookie_payload(include_auth=True)
             logger.info(
-                "Browser fallback context ready: cookie_count=%s cookie_names=%s",
+                "Browser fallback context ready: cookie_count=%s cookie_names=%s persistent=%s",
                 len(cookies),
                 ",".join(sorted(str(cookie.get("name")) for cookie in cookies)) or "-",
+                browser is None,
             )
             if cookies:
                 await context.add_cookies(cookies)
 
-            page = await context.new_page()
+            existing_pages = getattr(context, "pages", None) or []
+            page = existing_pages[0] if existing_pages else await context.new_page()
             pending_response_tasks: List[asyncio.Task] = []
 
             async def _handle_response(response):
@@ -2250,7 +2300,8 @@ class DouyinAPIClient:
                 except Exception as exc:
                     logger.debug("Sync browser cookies skipped: %s", exc)
                 await context.close()
-                await browser.close()
+                if browser is not None:
+                    await browser.close()
 
         selected_ids: List[str] = []
         selected_seen: set[str] = set()
@@ -2288,18 +2339,22 @@ class DouyinAPIClient:
         self._browser_post_stats = {}
         return stats
 
-    def _browser_cookie_payload(self) -> List[Dict[str, str]]:
+    def _browser_cookie_payload(self, *, include_auth: bool = True) -> List[Dict[str, str]]:
         payload: List[Dict[str, str]] = []
         for name, value in self.cookies.items():
             if not name:
                 continue
-            if name in self._BROWSER_COOKIE_BLOCKLIST:
+            val = str(value or "").strip()
+            if not val:
+                continue
+            if not include_auth and name in self._BROWSER_COOKIE_BLOCKLIST:
                 continue
             payload.append(
                 {
                     "name": str(name),
-                    "value": str(value or ""),
-                    "url": f"{self.BASE_URL}/",
+                    "value": val,
+                    "domain": ".douyin.com",
+                    "path": "/",
                 }
             )
         return payload
@@ -2381,6 +2436,7 @@ class DouyinAPIClient:
             return
 
         self.cookies.update(merged)
+        self.browser_cookies_updated = True
         if self._session and not self._session.closed:
             self._session.cookie_jar.update_cookies(merged)
         logger.warning("Synced %s browser cookie(s) back to API client", len(merged))
